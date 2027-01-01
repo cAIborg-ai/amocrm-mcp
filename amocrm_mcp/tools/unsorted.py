@@ -20,22 +20,21 @@ async def unsorted_list(input: UnsortedListInput) -> dict:
     """List unsorted (incoming) leads with pagination.
 
     Returns leads from the unsorted inbox that have not yet been
-    accepted into a pipeline or rejected.
+    accepted into a pipeline or rejected. Sorting: order_by (created_at,
+    updated_at) with order_direction, sent as order[<field>]=<direction>.
     """
 
     async def _execute(client):
         params: dict = {"page": input.page, "limit": input.limit}
         if input.order_by:
-            params["order[by]"] = input.order_by
-        if input.order_direction:
-            params["order[direction]"] = input.order_direction
+            params[f"order[{input.order_by}]"] = input.order_direction or "asc"
         data = await client.request(
             "GET", "/api/v4/leads/unsorted", params=params,
         )
         unsorted = data.get("unsorted", [])
         pagination = {
             "current_page": input.page,
-            "has_next": "next" in data if isinstance(data, dict) else False,
+            "has_next": data.get("_has_next", False) if isinstance(data, dict) else False,
         }
         return success_response(unsorted, pagination)
 
@@ -47,7 +46,9 @@ async def unsorted_accept(input: UnsortedAcceptInput) -> dict:
     """Accept an unsorted lead into a pipeline.
 
     Moves the unsorted lead identified by uid into the specified pipeline
-    and status. Optionally assigns to a specific user.
+    and status. Optionally assigns to a specific user. The API takes only
+    user_id and status_id (the status determines the pipeline); pipeline_id
+    is no longer sent.
     """
 
     async def _execute(client):
@@ -56,8 +57,6 @@ async def unsorted_accept(input: UnsortedAcceptInput) -> dict:
             payload["user_id"] = input.user_id
         if input.status_id is not None:
             payload["status_id"] = input.status_id
-        if input.pipeline_id is not None:
-            payload["pipeline_id"] = input.pipeline_id
         data = await client.request(
             "POST",
             f"/api/v4/leads/unsorted/{input.uid}/accept",
@@ -73,12 +72,16 @@ async def unsorted_reject(input: UnsortedRejectInput) -> dict:
     """Reject (decline) an unsorted lead.
 
     Removes the unsorted lead identified by uid from the inbox.
-    Uses DELETE method on the decline endpoint.
+    Uses DELETE method on the decline endpoint. Optional user_id is sent as a
+    JSON body and identifies the user declining the lead.
     """
 
     async def _execute(client):
+        payload = {"user_id": input.user_id} if input.user_id is not None else None
         data = await client.request(
-            "DELETE", f"/api/v4/leads/unsorted/{input.uid}/decline",
+            "DELETE",
+            f"/api/v4/leads/unsorted/{input.uid}/decline",
+            json_data=payload,
         )
         return success_response(data)
 
